@@ -1,7 +1,8 @@
 streamlit
-requests
+PyMuPDF
 beautifulsoup4
-pypdf
-scikit-learn
-openai
-gdown
+groq
+sentence-transformers
+faiss-cpu
+numpy
+requests
