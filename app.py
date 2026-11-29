@@ -1,111 +1,119 @@
 import streamlit as st
-import fitz, requests, numpy as np
+import requests
+import fitz
 from bs4 import BeautifulSoup
 from groq import Groq
-from sentence_transformers import SentenceTransformer
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
-st.set_page_config(page_title="CYBER LAW AI", layout="wide", page_icon="⚖️")
+st.set_page_config(page_title="CYBER LAW AI", page_icon="⚖️", layout="wide")
+st.title("⚖️ CYBER LAW AI - Pakistan")
+st.caption("NCCIA Official | PECA 2016 | Helpline 1799")
 
-@st.cache_resource
-def load_models():
-    # Sirf 1 model - Lightweight & Streamlit Safe
-    emb = SentenceTransformer('all-MiniLM-L6-v2')
-    return emb
-
-emb_model = load_models()
-
+# Groq client
 try:
     client = Groq(api_key=st.secrets["GROQ_API_KEY"])
 except:
-    st.error("GROQ_API_KEY secrets me nahi hai!")
+    st.error("GROQ_API_KEY not found in Secrets!")
     st.stop()
 
-def split_text(text, size=800, overlap=150):
-    text = text.replace("\n", " ").strip()
-    chunks=[]
-    s=0
-    while s < len(text):
-        chunk = text[s:s+size]
-        if len(chunk) > 100:
-            chunks.append(chunk)
-        s += size - overlap
+def split_text(text, size=700, overlap=100):
+    chunks = []
+    start = 0
+    while start < len(text):
+        chunks.append(text[start:start+size])
+        start += size - overlap
     return chunks
 
 @st.cache_resource
-def build_kb():
-    docs, srcs = [], []
+def load_kb():
+    docs = []
+    urls = []
     try:
         with open("cyber_law_links.txt", "r") as f:
-            urls = [l.strip() for l in f if l.strip()]
+            links = [l.strip() for l in f if l.strip()]
     except:
-        urls = []
-
-    for url in urls:
+        links = []
+    
+    for url in links:
         try:
-            if url.lower().endswith(".pdf"):
-                r = requests.get(url, timeout=30, headers={"User-Agent":"Mozilla/5.0"})
-                if r.status_code != 200: continue
+            if url.endswith(".pdf"):
+                r = requests.get(url, timeout=20)
                 doc = fitz.open(stream=r.content, filetype="pdf")
                 txt = "".join([p.get_text() for p in doc])
             else:
-                r = requests.get(url, timeout=15, headers={"User-Agent":"Mozilla/5.0"})
-                if r.status_code != 200: continue
-                txt = BeautifulSoup(r.text, 'html.parser').get_text(" ")
-            
-            if len(txt) < 200: continue
+                r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+                txt = BeautifulSoup(r.text, "html.parser").get_text(" ")
             for ch in split_text(txt):
-                docs.append(ch)
-                srcs.append(url)
+                if len(ch) > 150:
+                    docs.append(ch)
+                    urls.append(url)
         except:
             continue
-
-    # FIX - Agar khali bhi hai to dummy data
+    
     if len(docs) == 0:
         docs = [
-            "PECA Section 3: Unauthorized Access - 6 months imprisonment. Complaint at complaint.nccia.gov.pk Helpline 1799.",
-            "PECA Section 20: Offences against dignity - 3 years. NCCIA handles cyber harassment.",
-            "PECA Section 21: Offences against modesty - 5 years. Report to NCCIA.",
-            "PECA Section 24: Cyberstalking - 3 years punishment.",
-            "PECA 26A: Fake news - 3 years jail. NCCIA is new agency under FIA."
+            "PECA Section 3 Unauthorized Access - 6 months jail. Complaint at complaint.nccia.gov.pk",
+            "PECA Section 20 Dignity - 3 years jail for blackmailing",
+            "PECA Section 21 Modesty - 5 years jail",
+            "PECA 26A Fake News - 3 years jail - NCCIA",
+            "NCCIA Helpline 1799 - New cybercrime agency Pakistan"
         ]
-        srcs = ["https://nccia.gov.pk"] * 5
+        urls = ["https://nccia.gov.pk"] * 5
+    
+    vectorizer = TfidfVectorizer(stop_words="english")
+    matrix = vectorizer.fit_transform(docs)
+    return docs, urls, vectorizer, matrix
 
-    # Embeddings - NO FAISS, pure numpy
-    embs = emb_model.encode(docs, convert_to_numpy=True)
-    embs = embs / np.linalg.norm(embs, axis=1, keepdims=True) # Normalize
-    return docs, srcs, embs
+def retrieve(query, docs, vectorizer, matrix):
+    q_vec = vectorizer.transform([query])
+    scores = cosine_similarity(q_vec, matrix).flatten()
+    top = scores.argsort()[::-1][:5]
+    return [docs[i] for i in top]
 
-def advanced_retrieve(question, docs, doc_embs, top_k=5):
-    # Cosine similarity with numpy - No FAISS needed
-    q_emb = emb_model.encode([question], convert_to_numpy=True)
-    q_emb = q_emb / np.linalg.norm(q_emb)
-    scores = np.dot(doc_embs, q_emb.T).flatten()
-    top_idx = np.argsort(scores)[::-1][:top_k]
-    return [docs[i] for i in top_idx]
-
-def gen_answer(q, ctx):
-    prompt = f"You are Pakistan Cyber Law Expert. Answer from Context. Mention PECA Section + Punishment + NCCIA portal complaint.nccia.gov.pk + Helpline 1799.\n\nContext:\n{ctx}\n\nQuestion: {q}\nAnswer in Urdu/Hinglish:"
+def get_answer(q, context):
+    prompt = f"You are Pakistan Cyber Law Expert. Answer from context only. Always mention PECA Section, punishment, NCCIA portal complaint.nccia.gov.pk, Helpline 1799.\n\nContext:\n{context}\n\nQuestion: {q}"
     res = client.chat.completions.create(
         model="llama-3.3-70b-versatile",
-        messages=[{"role":"user","content":prompt}],
-        temperature=0.2
+        messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
 
-# UI
-st.title("⚖️ CYBER LAW AI - Advanced RAG")
-st.caption("Advanced RAG • Sentence-Transformers • NCCIA Official • Helpline 1799")
+docs, srcs, vectorizer, matrix = load_kb()
+st.success(f"Loaded {len(docs)} legal chunks")
 
-with st.spinner("Loading Knowledge Base..."):
-    docs, srcs, doc_embs = build_kb()
-
-st.success(f"✅ {len(docs)} legal chunks loaded")
+# Session
+if "messages" not in st.session_state:
+    st.session_state["messages"] = []
 
 # Chips
 c1, c2, c3, c4 = st.columns(4)
-if c1.button("Hacking?", use_container_width=True): st.session_state.q = "Hacking punishment PECA?"
-if c2.button("PECA 26A?", use_container_width=True): st.session_state.q = "What is PECA 26A?"
-if c3.button("FB Hacked", use_container_width=True): st.session_state.q = "My Facebook hacked"
-if c4.button("NCCIA Complaint", use_container_width=True): st.session_state.q = "NCCIA complaint kaise kare?"
+if c1.button("Hacking?"):
+    st.session_state["temp_q"] = "Hacking punishment PECA?"
+if c2.button("PECA 26A?"):
+    st.session_state["temp_q"] = "What is PECA 26A?"
+if c3.button("FB Hacked"):
+    st.session_state["temp_q"] = "My Facebook hacked"
+if c4.button("NCCIA?"):
+    st.session_state["temp_q"] = "How to file NCCIA complaint?"
 
-if "messages" not in st.session
+for msg in st.session_state["messages"]:
+    with st.chat_message(msg["role"]):
+        st.write(msg["content"])
+
+user_q = st.chat_input("Apna sawal likhein...")
+final_q = st.session_state.pop("temp_q", None) or user_q
+
+if final_q:
+    st.session_state["messages"].append({"role": "user", "content": final_q})
+    with st.chat_message("user"):
+        st.write(final_q)
+    with st.chat_message("assistant"):
+        with st.spinner("Searching PECA Act..."):
+            ctx = retrieve(final_q, docs, vectorizer, matrix)
+            ans = get_answer(final_q, "\n".join(ctx))
+            st.write(ans)
+            with st.expander("Sources"):
+                for s in set(srcs[:3]):
+                    st.write(s)
+    st.session_state["messages"].append({"role": "assistant", "content": ans})
