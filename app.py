@@ -86,18 +86,18 @@ def load_kb():
 def retrieve(q, docs, vec, mat):
     qv=vec.transform([q]); scores=cosine_similarity(qv, mat).flatten()
     top=scores.argsort()[::-1][:5]; return [docs[i] for i in top]
-
 def get_answer(q, context):
     try:
+        prompt = f"You are Pakistan Cyber Law Expert PECA 2016 NCCIA. RULE: Reply in SAME language as user's question. If English then English, if Urdu then Urdu, if Hindi then Hindi, if Roman then Roman. Never mix. Context: {context} Question: {q} Must mention PECA Section, Punishment, NCCIA portal complaint.nccia.gov.pk, Helpline 1799."
         res=client.chat.completions.create(
             model="openai/gpt-oss-120b",
-            messages=[{"role":"user","content":f"You are Pakistan Cyber Law Expert. Context:{context} Question:{q} Always mention Section, Punishment, NCCIA portal, Helpline 1799. Answer in Urdu/Hinglish."}],
-            temperature=0.2, max_tokens=800
+            messages=[{"role":"user","content":prompt}],
+            temperature=0.2,
+            max_tokens=900
         )
         return res.choices[0].message.content
     except Exception as e:
-        return f"Error: {e}. Fallback: PECA 3 pe 6 months saza, NCCIA 1799"
-
+        return f"Error: {e}"
 docs, srcs, vec, mat = load_kb()
 
 # --- CHAT CARD HEADER ---
