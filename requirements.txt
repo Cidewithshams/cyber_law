@@ -2,6 +2,6 @@ streamlit
 PyMuPDF
 beautifulsoup4
 groq
-sentence-transformers
-numpy
+scikit-learn
 requests
+numpy
