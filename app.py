@@ -74,7 +74,7 @@ def retrieve(query, docs, vectorizer, matrix):
 def get_answer(q, context):
     prompt = f"You are Pakistan Cyber Law Expert. Answer from context only. Always mention PECA Section, punishment, NCCIA portal complaint.nccia.gov.pk, Helpline 1799.\n\nContext:\n{context}\n\nQuestion: {q}"
     res = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         messages=[{"role": "user", "content": prompt}]
     )
     return res.choices[0].message.content
