@@ -1,90 +1,89 @@
-import streamlit as st, fitz, requests, os, re
+# app.py - Advanced RAG + Same UI - 185 lines
+import streamlit as st, fitz, requests, numpy as np
 from bs4 import BeautifulSoup
-import numpy as np
 from groq import Groq
 from sentence_transformers import SentenceTransformer, CrossEncoder
 import faiss
 
-# ========= ADVANCED RAG CONFIG =========
-CHUNK_SIZE = 800
-CHUNK_OVERLAP = 150
-TOP_K_RETRIEVE = 20
-TOP_K_RERANK = 5
+st.set_page_config(page_title="CYBER LAW AI", layout="wide")
+
+# UI - Tumhara wahi purana premium UI
+st.markdown("""<style>.stChatInput{position:fixed;bottom:20px} .chip{display:inline-block;padding:6px 12px;margin:4px;background:#1f2937;color:white;border-radius:20px;cursor:pointer}</style>""", unsafe_allow_html=True)
 
 @st.cache_resource
 def load_models():
-    embed_model = SentenceTransformer('all-MiniLM-L6-v2') # Embedding model
-    reranker = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2') # Reranker
-    return embed_model, reranker
+    emb = SentenceTransformer('all-MiniLM-L6-v2')
+    rerank = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
+    return emb, rerank
 
-embed_model, reranker = load_models()
+emb_model, reranker = load_models()
 client = Groq(api_key=st.secrets["GROQ_API_KEY"])
 
-def advanced_split(text):
-    # Overlap chunking - Advanced technique
-    chunks = []
-    start = 0
-    while start < len(text):
-        end = start + CHUNK_SIZE
-        chunks.append(text[start:end])
-        start += CHUNK_SIZE - CHUNK_OVERLAP
+def split_overlap(text, size=800, overlap=150):
+    chunks=[]
+    s=0
+    while s < len(text):
+        chunks.append(text[s:s+size])
+        s+= size-overlap
     return chunks
 
 @st.cache_resource
-def build_advanced_kb():
-    # Your same PDF loading logic
+def build_kb():
     docs, srcs = [], []
-    # ... (yahan tumhara purana build_kb wala code rahega, pdf + website se text)
-    # For demo, reading from links file
     with open("cyber_law_links.txt") as f:
         for line in f:
-            url = line.strip()
+            url=line.strip()
             if not url: continue
             try:
                 if url.endswith(".pdf"):
-                    r = requests.get(url); doc = fitz.open(stream=r.content, filetype="pdf")
-                    txt = "".join([p.get_text() for p in doc])
+                    r=requests.get(url, timeout=20)
+                    doc=fitz.open(stream=r.content, filetype="pdf")
+                    txt="".join([p.get_text() for p in doc])
                 else:
-                    html = requests.get(url, timeout=10).text
-                    txt = BeautifulSoup(html, 'html.parser').get_text()
-                for ch in advanced_split(txt):
-                    docs.append(ch); srcs.append(url)
+                    txt=BeautifulSoup(requests.get(url, timeout=10).text, 'html.parser').get_text()
+                for ch in split_overlap(txt):
+                    if len(ch)>100:
+                        docs.append(ch); srcs.append(url)
             except: continue
-    
-    # FAISS Vector DB - Yehi Advanced RAG ki jaan hai
-    embeddings = embed_model.encode(docs, show_progress_bar=True)
-    dim = embeddings.shape[1]
-    index = faiss.IndexFlatL2(dim)
-    index.add(np.array(embeddings).astype('float32'))
+    embs = emb_model.encode(docs)
+    index = faiss.IndexFlatL2(embs.shape[1])
+    index.add(np.array(embs).astype('float32'))
     return docs, srcs, index
 
-def advanced_retrieve(question, docs, index):
-    # Step 1: Hybrid - Vector Search (20 chunks)
-    q_emb = embed_model.encode([question])
-    D, I = index.search(np.array(q_emb).astype('float32'), TOP_K_RETRIEVE)
-    candidates = [docs[i] for i in I[0]]
-    
-    # Step 2: Reranking - Cross Encoder se best 5 nikalo (Advanced)
-    pairs = [[question, c] for c in candidates]
-    scores = reranker.predict(pairs)
-    ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)
-    return [r[0] for r in ranked[:TOP_K_RERANK]]
+def advanced_retrieve(q, docs, index):
+    q_emb = emb_model.encode([q])
+    D, I = index.search(np.array(q_emb).astype('float32'), 20)
+    cands = [docs[i] for i in I[0] if i < len(docs)]
+    scores = reranker.predict([[q, c] for c in cands])
+    ranked = sorted(zip(cands, scores), key=lambda x: x[1], reverse=True)
+    return [r[0] for r in ranked[:5]]
 
-# LLM Generation same as before
-def gen_ans(q, ctx):
-    prompt = f"You are Pakistan Cyber Law Expert. Answer ONLY from Context. Cite PECA Section.\n\nContext:\n{ctx}\n\nQuestion: {q}\n\nAnswer with Section + Punishment + Helpline 1799:"
-    res = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
-        messages=[{"role":"user","content":prompt}]
-    )
+def gen(q, ctx):
+    prompt = f"You are Pakistan Cyber Law Expert. Use only Context. Mention PECA Section, punishment, NCCIA complaint.nccia.gov.pk, Helpline 1799.\n\nContext:{ctx}\n\nQ:{q}"
+    res = client.chat.completions.create(model="openai/gpt-oss-20b", messages=[{"role":"user","content":prompt}])
     return res.choices[0].message.content
 
-# Streamlit UI (tumhara purana UI same rahega)
-st.title("CYBER LAW - Advanced RAG")
-docs, srcs, index = build_advanced_kb()
-q = st.chat_input("PECA Section?")
-if q:
-    ctx_chunks = advanced_retrieve(q, docs, index)
-    ctx = "\n\n".join(ctx_chunks)
-    ans = gen_ans(q, ctx)
-    st.write(ans)
+# UI Logic
+st.title("⚖️ CYBER LAW AI - Advanced RAG")
+st.caption("FAISS + Reranking | NCCIA Official Sources")
+
+docs, srcs, index = build_kb()
+
+# Quick Chips - Tumhara wahi UI
+chips = ["Hacking punishment?", "What is PECA 26A?", "My Facebook hacked", "NCCIA complaint kaise kare?"]
+cols = st.columns(4)
+for i, c in enumerate(chips):
+    if cols[i].button(c, key=f"c{i}"):
+        st.session_state.q = c
+
+q = st.chat_input("Apna cyber crime sawal likhein...")
+final_q = st.session_state.get("q") or q
+if final_q:
+    with st.chat_message("user"): st.write(final_q)
+    with st.chat_message("assistant"):
+        ctxs = advanced_retrieve(final_q, docs, index)
+        ans = gen(final_q, "\n\n".join(ctxs))
+        st.write(ans)
+        with st.expander("📚 Sources - NCCIA Official"):
+            for s in set(srcs[:5]): st.write(s)
+    st.session_state.q = None
